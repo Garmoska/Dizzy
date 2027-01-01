@@ -50,6 +50,7 @@ from .session import Room0Session
 from .scheduler import FixedStepScheduler
 from .settings import AppSettings, SettingsStore
 from .storage import default_data_dir
+from .ui_font import message_font_path
 
 WIDTH = 256
 HEIGHT = 224
@@ -263,7 +264,7 @@ class GameApplication:
         self.overlay_toggle_count = 0
         self._pg: Any = None
         self._logical: Any = None
-        self._fonts: dict[int, Any] = {}
+        self._fonts: dict[tuple[int, str | None], Any] = {}
         self._title_surface: Any = None
         self._title_bg_built = False
         self._title_save_valid = False
@@ -831,10 +832,14 @@ class GameApplication:
         pg = self._pgmod()
         if not pg.font.get_init():
             pg.font.init()
-        font = self._fonts.get(size)
-        if font is None:
-            font = pg.font.Font(None, size)
-            self._fonts[size] = font
+        path = message_font_path(pg)
+        key = (size, path)
+        if key in self._fonts:
+            return self._fonts[key]
+        # Standard installed sans-serif face for every in-game message;
+        # Font(None, ...) is the unreadable pygame default at these sizes.
+        font = pg.font.Font(path or None, size)
+        self._fonts[key] = font
         return font
 
     def _draw_text(self, surface: Any, text: str, size: int, color: tuple[int, int, int],
