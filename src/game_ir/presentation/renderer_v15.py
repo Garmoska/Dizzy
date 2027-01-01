@@ -316,10 +316,12 @@ def render_v15(renderer: Any, vars: dict[str, int], scene: dict[str, Any], *,
     sp_pal = [c & 0x3F for c in pres.palette_colors(room_cfg["sprite_palette_ref"])]
     oam_entries: list[tuple[dict[str, Any], int, list[int], list[int]]] = []
     if not suppress_sprites:
-        from .oam_composer_v15 import compose_playfield_oam
+        from .oam_composer_v15 import compose_playfield_oam, display_slot_sprite_source
         composed = compose_playfield_oam(renderer, pres, scene, vars,
                                          events=events, current_tick=current_tick)
         src_by_id = {s["id"]: s for s in renderer.sprite_sources}
+        slot_src = display_slot_sprite_source(scene)
+        src_by_id.setdefault(slot_src["id"], slot_src)
         resolved: dict[str, tuple[int, list[int]]] = {}
         for src_id, rec in composed:
             src = src_by_id.get(src_id)
