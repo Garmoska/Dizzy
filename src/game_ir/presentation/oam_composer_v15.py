@@ -156,6 +156,26 @@ def _draw_rng_event(events: list[dict[str, Any]] | None, current_tick: int | Non
     return None
 
 
+T13_DISPLAY_SLOT_SPRITE_ID = "sprite.t13_display_slot"
+
+
+def display_slot_sprite_source(scene: dict[str, Any]) -> dict[str, Any]:
+    """Synthetic sprite source for the $8966 T13 display-slot $D7DD draws.
+
+    The playfield composer replays the display-slot scan itself (tile base
+    ``0xD7 + 4*k``, OAM attr ``0x00``, current scene sprite palette), so this
+    entry only carries the attributes the renderer needs to resolve the tiles:
+    pattern table 0 and the scene sprite palette.
+    """
+    return {
+        "id": T13_DISPLAY_SLOT_SPRITE_ID,
+        "kind": "t13_display_slot",
+        "scene_ref": scene["id"],
+        "pattern_table": 0,
+        "palette_ref": scene.get("sprite_palette_ref"),
+    }
+
+
 def compose_playfield_oam(renderer: Any, pres: Any, scene: dict[str, Any],
                           vars_: dict[str, int], *,
                           events: list[dict[str, Any]] | None = None,
@@ -165,6 +185,7 @@ def compose_playfield_oam(renderer: Any, pres: Any, scene: dict[str, Any],
     raw_sources = renderer.build_semantic_oam(oam_vars, events=events, current_tick=current_tick)["sources"]
     sources = [s for s in renderer.sprite_sources
                if (s.get("scene_ref") is None or s.get("scene_ref") == scene["id"])]
+    sources = sources + [display_slot_sprite_source(scene)]
     by_kind: dict[str, list[dict[str, Any]]] = {}
     for s in sources:
         by_kind.setdefault(s["kind"], []).append(s)
@@ -849,41 +870,27 @@ def compose_playfield_oam(renderer: Any, pres: Any, scene: dict[str, Any],
                         emit(src["id"], rec)
                     advance_n(len(recs))
         elif kind_entry == "t13_slot_scan":
-            # Display-slot order: compact record scan order (ascending record index);
-            # the per-frame scan visits slots forward on even $48 and backward on odd.
-            slots = []
-            picked: set[int] = set()
-            if events is not None and current_tick is not None:
-                for ev in tick_evs:
-                    if (ev.get("tick") == current_tick and ev.get("type") == "emit"
-                            and ev.get("event") == "object.picked_up"):
-                        picked.add(int(ev.get("values", {}).get("record_index", -1)))
-            for obj in scene.get("world_objects", []):
-                inter = obj.get("interaction", {})
-                if inter.get("kind") != "collectible":
+            # $8966-$8A62 T13 display-slot scan: draw every populated display slot.
+            # Slots are visited 0..9 on even frames and 9..0 on odd frames, a slot
+            # is active iff its y byte is non-zero, and slot k is the $D7DD 2x2
+            # draw with CHR tile base 0xD7 + 4*k and OAM attr 0x00.
+            order = range(10) if parity == 0 else range(9, -1, -1)
+            for k in order:
+                y = int(oam_vars.get("item_display.slot%d.y" % k, 0)) & 0xFF
+                if y == 0:
                     continue
-                av = inter.get("active_var")
-                visible = bool(int(oam_vars.get(av, 0)) != 0) if av else True
-                if not visible and int(obj.get("record_index", -1)) in picked:
-                    visible = True
-                if visible:
-                    slots.append(obj)
-            slots.sort(key=lambda o: int(o.get("record_index", 0)))
-            if parity != 0:
-                slots.reverse()
-            src_by_obj = {s.get("object_id"): s for s in by_kind.get("world_object_quad", [])}
-            for obj in slots:
-                src = src_by_obj.get(obj["id"])
-                if src is None:
+                x_lo = int(oam_vars.get("item_display.slot%d.x_lo" % k, 0)) & 0xFF
+                x_hi = int(oam_vars.get("item_display.slot%d.x_hi" % k, 0)) & 0xFF
+                sxw = ((x_lo | (x_hi << 8)) - left) & 0xFFFF
+                lo, hi = sxw & 0xFF, (sxw >> 8) & 0xFF
+                if not (hi == 0 or (hi == 0xFF and lo >= 0xF8)):
                     continue
-                recs = raw_sources.get(src["id"], [])
-                if not recs:
-                    continue
-                if not d7dd_ok():
-                    continue
-                for rec in recs:
-                    emit(src["id"], rec)
-                advance_n(len(recs))
+                base = (0xD7 + 4 * k) & 0xFF
+                recs = d7dd_quad(lo, hi, y, base, 0x00)
+                if recs and d7dd_ok():
+                    for rec in recs:
+                        emit(T13_DISPLAY_SLOT_SPRITE_ID, rec)
+                    advance_n(len(recs))
         elif kind_entry == "vertical_lift_object":
             src = first_src("vertical_lift_group")
             if src is None:
